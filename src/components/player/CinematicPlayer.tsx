@@ -147,8 +147,8 @@ export function appendSubtitleParams(rawUrl: string, lang: 'id' | 'en', autoPlay
     try {
       const base = typeof window !== 'undefined' ? window.location.origin : 'https://cinestream.vercel.app';
       const parsed = new URL(rawUrl, base);
-      if (!parsed.searchParams.has('theme')) {
-        parsed.searchParams.set('theme', 'e50914');
+      if (!parsed.searchParams.has('theme') || parsed.searchParams.get('theme') === 'e50914') {
+        parsed.searchParams.set('theme', '0ea5e9');
       }
       parsed.searchParams.set('sub', lang === 'id' ? 'id' : 'en');
       if (autoPlay) parsed.searchParams.set('autoPlay', 'true');
@@ -598,6 +598,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
         videoSource.includes('multiembed.mov') ||
         videoSource.includes('vidsrc') ||
         videoSource.includes('vidlink') ||
+        videoSource.includes('vidcore') ||
         videoSource.includes('2embed') ||
         videoSource.includes('player.') ||
         videoSource.includes('streamtape') ||
@@ -2530,9 +2531,42 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
   const [isPageScrolling, setIsPageScrolling] = useState(false);
   const [isEmbedControlActive, setIsEmbedControlActive] = useState(false);
   const [isCanvasPassthrough, setIsCanvasPassthrough] = useState(false);
+  const [isTouchViewport, setIsTouchViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(hover: none)').matches ||
+      (window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches)
+    );
+  });
   const pageScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const embedControlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasPassthroughTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mqlHoverNone = window.matchMedia('(hover: none)');
+    const mqlCoarse = window.matchMedia('(pointer: coarse)');
+    const mqlFine = window.matchMedia('(pointer: fine)');
+    const updateTouchState = () => {
+      setIsTouchViewport(mqlHoverNone.matches || (mqlCoarse.matches && !mqlFine.matches));
+    };
+    const onPointerDownTrack = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        setIsTouchViewport(true);
+      } else if (e.pointerType === 'mouse') {
+        setIsTouchViewport(mqlHoverNone.matches);
+      }
+    };
+    updateTouchState();
+    mqlHoverNone.addEventListener?.('change', updateTouchState);
+    mqlCoarse.addEventListener?.('change', updateTouchState);
+    window.addEventListener('pointerdown', onPointerDownTrack, { passive: true });
+    return () => {
+      mqlHoverNone.removeEventListener?.('change', updateTouchState);
+      mqlCoarse.removeEventListener?.('change', updateTouchState);
+      window.removeEventListener('pointerdown', onPointerDownTrack);
+    };
+  }, []);
 
   const wakeEmbedControls = useCallback(() => {
     setIsEmbedControlActive(true);
@@ -2552,7 +2586,12 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isEmbedStream) return;
+    // Only engage mouse-wheel scroll shield on desktop fine-pointer sessions;
+    // on tablet/iPad touch devices, setting pointer-events: none during inertia scroll breaks iframe taps.
+    if (!isEmbedStream || isTouchViewport) {
+      setIsPageScrolling(false);
+      return;
+    }
 
     const engageScrollShield = () => {
       setIsPageScrolling(true);
@@ -2575,7 +2614,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
       if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
       if (canvasPassthroughTimerRef.current) clearTimeout(canvasPassthroughTimerRef.current);
     };
-  }, [isEmbedStream]);
+  }, [isEmbedStream, isTouchViewport]);
 
   // Listen to Watch Party modal hover, focus, and drag interaction events
   useEffect(() => {
@@ -2626,7 +2665,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
 
     if (isPartyInteractingRef.current || isDesktopMouseHover || isSubtitleOpenRef.current) return;
 
-    if (isFullscreen || isPortraitFullscreen || isTheaterMode || isPlaying || isActivelyWatching) {
+    if (isFullscreen || isPortraitFullscreen || isTheaterMode || isPlaying || isActivelyWatching || (isEmbedStream && isTouchViewport)) {
       controlsTimeoutRef.current = setTimeout(() => {
         const stillDesktopHover =
           typeof window !== 'undefined' &&
@@ -2644,7 +2683,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
         }
       }, 3000);
     }
-  }, [isFullscreen, isPortraitFullscreen, isTheaterMode, isPlaying, isActivelyWatching]);
+  }, [isFullscreen, isPortraitFullscreen, isTheaterMode, isPlaying, isActivelyWatching, isEmbedStream, isTouchViewport]);
 
   const handleMouseMove = useCallback((e?: MouseEvent | React.MouseEvent) => {
     if (e && 'clientX' in e && typeof e.clientX === 'number') {
@@ -2693,16 +2732,16 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
     resetHideTimer();
   }, [resetHideTimer]);
 
-  // Auto-hide controls after entering/exiting fullscreen or theater mode
+  // Auto-hide controls after entering/exiting fullscreen, theater mode, or tablet touch embed
   useEffect(() => {
     isHoveringControlsRef.current = false;
     setShowControls(true);
     resetHideTimer();
-  }, [isFullscreen, isPortraitFullscreen, isTheaterMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isFullscreen, isPortraitFullscreen, isTheaterMode, isEmbedStream, isTouchViewport]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Synchronize controls visibility when playback state changes
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlaying || (isEmbedStream && isTouchViewport)) {
       resetHideTimer();
     } else {
       setShowControls(true);
@@ -2710,7 +2749,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
         clearTimeout(controlsTimeoutRef.current);
       }
     }
-  }, [isPlaying, resetHideTimer]);
+  }, [isPlaying, isEmbedStream, isTouchViewport, resetHideTimer]);
 
   // Window-level mouse move, pointer/touch, and keydown listeners in fullscreen / theater mode for reliable cursor and tap detection
   useEffect(() => {
@@ -3374,8 +3413,10 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
     if (isMiniPlayer) return;
 
     const checkOrientation = () => {
-      const isMobile = window.innerWidth <= 1024 || window.innerHeight <= 600;
-      if (!isMobile) return;
+      // Only auto-fullscreen on phones (shortest screen edge <= 540px); keep iPad/tablets in user-controlled layout
+      const minDim = Math.min(window.innerWidth, window.innerHeight);
+      const isPhone = minDim <= 540;
+      if (!isPhone) return;
 
       const isLandscape =
         window.matchMedia('(orientation: landscape)').matches ||
@@ -4212,21 +4253,41 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
           )}
           {/* Top Server Indicator & Multi-Engine Selector for Embed Streams */}
           {!isMiniPlayer && (
-            <div
-              data-player-controls="true"
-              onMouseEnter={handleControlsMouseEnter}
-              onMouseLeave={handleControlsMouseLeave}
-              className={`absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-2 pointer-events-none transition-all duration-300 pt-[max(env(safe-area-inset-top),0.625rem)] pl-[max(env(safe-area-inset-left),0.625rem)] pr-[max(env(safe-area-inset-right),0.625rem)] pb-3 bg-gradient-to-b from-black/90 via-black/50 to-transparent ${
-                (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls
-                  ? 'opacity-0 -translate-y-3 pointer-events-none'
-                  : 'opacity-100 translate-y-0'
-              }`}
-            >
+            <>
+              {(isFullscreen || isPortraitFullscreen || isTheaterMode || isTouchViewport) && !showControls && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setShowControls(true);
+                    resetHideTimer();
+                  }}
+                  className="absolute top-1.5 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex items-center gap-1.5 px-3 py-1 rounded-full bg-cinema-950/80 hover:bg-cinema-900/95 border border-white/15 text-[10px] font-semibold text-slate-200 backdrop-blur-md shadow-lg transition-all cursor-pointer"
+                  title={language === 'en' ? 'Show Player Toolbar & Server Switcher' : 'Tampilkan Toolbar & Ganti Server'}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  <span>{language === 'en' ? 'Controls / Servers' : 'Kontrol / Server'}</span>
+                </button>
+              )}
               <div
+                data-player-controls="true"
                 onMouseEnter={handleControlsMouseEnter}
                 onMouseLeave={handleControlsMouseLeave}
-                className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5"
+                className={`absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-2 pointer-events-none transition-all duration-300 pt-[max(env(safe-area-inset-top),0.625rem)] pl-[max(env(safe-area-inset-left),0.625rem)] pr-[max(env(safe-area-inset-right),0.625rem)] pb-3 bg-gradient-to-b from-black/90 via-black/50 to-transparent ${
+                  (isFullscreen || isPortraitFullscreen || isTheaterMode || isTouchViewport) && !showControls
+                    ? 'opacity-0 invisible -translate-y-3 pointer-events-none'
+                    : 'opacity-100 visible translate-y-0'
+                }`}
               >
+                <div
+                  onMouseEnter={handleControlsMouseEnter}
+                  onMouseLeave={handleControlsMouseLeave}
+                  className={`flex items-center gap-1.5 sm:gap-2 min-w-[110px] flex-1 overflow-x-auto no-scrollbar py-0.5 ${
+                    (isFullscreen || isPortraitFullscreen || isTheaterMode || isTouchViewport) && !showControls
+                      ? 'pointer-events-none'
+                      : 'pointer-events-auto'
+                  }`}
+                >
                 {/* Series Episode Quick Navigator (Prev / Episode Indicator / Next) */}
                 {media.type !== 'movie' && currentEpisode && (
                   <div className="flex items-center gap-1 bg-cinema-950/90 backdrop-blur-md px-1.5 py-0.5 rounded-full border border-white/10 shadow-lg flex-shrink-0">
@@ -4425,12 +4486,17 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 )}
               </div>
 
-              {/* Right Action Group for Embed Streams */}
+              {/* Right Action Group for Embed Streams: middle tools scroll cleanly on tablets while Full Tab & Fullscreen stay pinned */}
               <div
                 onMouseEnter={handleControlsMouseEnter}
                 onMouseLeave={handleControlsMouseLeave}
-                className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto flex-shrink-0 ml-2"
+                className={`flex items-center gap-1.5 sm:gap-2 max-w-[58%] sm:max-w-[62%] lg:max-w-none flex-shrink-0 ml-1 py-0.5 ${
+                  (isFullscreen || isPortraitFullscreen || isTheaterMode || isTouchViewport) && !showControls
+                    ? 'pointer-events-none'
+                    : 'pointer-events-auto'
+                }`}
               >
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto no-scrollbar py-0.5">
                 {/* Watch Party Button */}
                 {onOpenWatchParty && (
                   <WatchPartyButton onClick={onOpenWatchParty} variant="compact" />
@@ -4540,7 +4606,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 {!isFullscreen && (
                   <button
                     onClick={toggleTheaterMode}
-                    className={`flex items-center gap-1.5 backdrop-blur-md px-2.5 sm:px-3 py-1 rounded-full border text-[10px] sm:text-[11px] font-medium transition-all shadow-lg cursor-pointer ${
+                    className={`flex items-center gap-1.5 backdrop-blur-md px-2.5 sm:px-3 py-1 rounded-full border text-[10px] sm:text-[11px] font-medium transition-all shadow-lg cursor-pointer flex-shrink-0 ${
                       isTheaterMode
                         ? 'bg-[#0284C7] text-white border-[#0284C7] shadow-glow-red font-bold'
                         : 'bg-cinema-950/85 hover:bg-white/20 text-slate-300 border-white/10'
@@ -4552,15 +4618,16 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                     {isTheaterMode && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
                   </button>
                 )}
+                </div>
 
-                {/* 🚀 Fitur Utama: Open in Full Tab Button */}
+                {/* 🚀 Fitur Utama: Open in Full Tab Button (Always Pinned Visible) */}
                 {fullTabUrl && (
                   <a
                     href={fullTabUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={handleOpenFullTab}
-                    className="flex items-center gap-1.5 backdrop-blur-md px-2.5 sm:px-3 py-1 rounded-full border text-[10px] sm:text-[11px] font-bold transition-all shadow-lg cursor-pointer bg-gradient-to-r from-[#06B6D4] via-[#0284C7] to-[#4F46E5] hover:from-[#22D3EE] hover:to-[#6366F1] text-white border-cyan-400/45 shadow-glow-red hover:scale-105 active:scale-95 no-underline"
+                    className="flex items-center gap-1.5 backdrop-blur-md px-2.5 sm:px-3 py-1 rounded-full border text-[10px] sm:text-[11px] font-bold transition-all shadow-lg cursor-pointer bg-gradient-to-r from-[#06B6D4] via-[#0284C7] to-[#4F46E5] hover:from-[#22D3EE] hover:to-[#6366F1] text-white border-cyan-400/45 shadow-glow-red hover:scale-105 active:scale-95 no-underline flex-shrink-0 whitespace-nowrap"
                     title={t('openInFullTabTooltip')}
                   >
                     <ExternalLink className="w-3 h-3 stroke-[2.5]" />
@@ -4568,10 +4635,10 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                   </a>
                 )}
 
-                {/* Native Fullscreen Toggle Button */}
+                {/* Native Fullscreen Toggle Button (Always Pinned Visible) */}
                 <button
                   onClick={toggleFullscreen}
-                  className={`flex items-center gap-1.5 backdrop-blur-md px-3 py-1 sm:py-1.5 rounded-full border text-[11px] font-semibold transition-all shadow-lg cursor-pointer ${
+                  className={`flex items-center gap-1.5 backdrop-blur-md px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full border text-[11px] font-semibold transition-all shadow-lg cursor-pointer flex-shrink-0 whitespace-nowrap ${
                     isFullscreen
                       ? 'bg-[#0284C7] hover:bg-[#0EA5E9] text-white border-[#0284C7] shadow-glow-red'
                       : 'bg-cinema-950/85 hover:bg-white/20 text-slate-300 border-white/10'
@@ -4592,10 +4659,11 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 </button>
               </div>
             </div>
+            </>
           )}
 
-          {/* Smart Scroll-Through Shield for Embed Streams (Prevents cross-origin iframe from locking page scroll) */}
-          {!isMiniPlayer && !isFullscreen && !isPortraitFullscreen && (
+          {/* Smart Scroll-Through Shield for Embed Streams (Desktop fine-pointer mouse/trackpad only; disabled on Tablet/iPad/Mobile touch so all embed player buttons remain directly tappable) */}
+          {!isMiniPlayer && !isFullscreen && !isPortraitFullscreen && !isTouchViewport && (
             <>
               {/* 1. Outer Video Canvas Scroll Shield (Top, Left, Right & Upper/Lower Canvas outside Center Play button & Bottom 76px Control Bar).
                   Always catches mouse wheel / trackpad scroll immediately while letting single-click toggle play & open passthrough. */}
@@ -4673,7 +4741,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                   or while the page is actively scrolling, guaranteeing mouse-wheel / trackpad scroll works anywhere inside the player! */}
               {(isPageScrolling || (!isEmbedControlActive && !isCanvasPassthrough)) && (
                 <div
-                  className="absolute inset-0 z-25 bg-transparent pointer-events-auto"
+                  className="absolute inset-0 z-[25] bg-transparent pointer-events-auto"
                   onMouseMove={(e) => {
                     handleMouseMove(e);
                     if (!isPageScrolling) {
@@ -4693,10 +4761,10 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             </>
           )}
 
-          {/* Fullscreen & Theater Inactivity Wake-up Detection Overlay for Embed Streams */}
+          {/* Fullscreen & Theater Inactivity Wake-up Detection Overlay for Embed Streams (Desktop only — never block touchscreens from tapping iframe player controls) */}
           <div
             className={`absolute inset-0 z-30 bg-transparent transition-colors ${
-              (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls && !isPartyInteracting
+              !isTouchViewport && (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls && !isPartyInteracting
                 ? 'pointer-events-auto cursor-none'
                 : 'pointer-events-none'
             }`}
@@ -4855,7 +4923,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 src={isSleeping ? 'about:blank' : videoSource}
                 title={media.title}
                 className={`border-0 z-10 absolute top-0 left-0 bg-[#070707] ${isMiniPlayer ? '' : 'w-full h-full'} ${
-                  isResizing || isDraggingPlayer || isPageScrolling ? 'pointer-events-none' : ''
+                  isResizing || isDraggingPlayer || (!isTouchViewport && isPageScrolling) ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
                 style={{
                   backgroundColor: '#070707',
