@@ -2573,7 +2573,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
     if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
     embedControlTimerRef.current = setTimeout(() => {
       setIsEmbedControlActive(false);
-    }, 380);
+    }, 2600);
   }, []);
 
   const activateCanvasPassthrough = useCallback(() => {
@@ -4018,7 +4018,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
               }`
             : isTheaterMode
             ? 'relative w-full max-w-[calc(80vh*16/9)] max-h-[80vh] aspect-video mx-auto rounded-none sm:rounded-2xl border-none shadow-2xl'
-            : 'relative w-full rounded-2xl sm:rounded-3xl shadow-2xl border border-white/[0.08] aspect-video'
+            : 'relative w-full md:max-w-[calc(max(320px,100dvh_-_212px)_*_16_/_9)] md:max-h-[max(320px,calc(100dvh_-_212px))] md:mx-auto rounded-2xl sm:rounded-3xl shadow-2xl border border-white/[0.08] aspect-video'
         }`}
         style={{
           containerType: 'inline-size',
