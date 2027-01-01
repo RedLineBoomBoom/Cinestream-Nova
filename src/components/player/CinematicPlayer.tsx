@@ -605,6 +605,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
         videoSource.includes('dood') ||
         videoSource.includes('filemoon') ||
         videoSource.includes('spankbang'))));
+  const isVidCoreEmbed = isEmbedStream && typeof videoSource === 'string' && videoSource.includes('vidcore');
 
   const initialDuration = (() => {
     const rawSec = currentEpisode?.duration
@@ -2587,8 +2588,9 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
 
   useEffect(() => {
     // Only engage mouse-wheel scroll shield on desktop fine-pointer sessions;
-    // on tablet/iPad touch devices, setting pointer-events: none during inertia scroll breaks iframe taps.
-    if (!isEmbedStream || isTouchViewport) {
+    // on tablet/iPad touch devices or VidCore (Server 7), keep the iframe completely unobstructed
+    // so pointer events, buttons, and cross-origin iframe subtitle compositing are never interrupted.
+    if (!isEmbedStream || isTouchViewport || isVidCoreEmbed) {
       setIsPageScrolling(false);
       return;
     }
@@ -2614,7 +2616,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
       if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
       if (canvasPassthroughTimerRef.current) clearTimeout(canvasPassthroughTimerRef.current);
     };
-  }, [isEmbedStream, isTouchViewport]);
+  }, [isEmbedStream, isTouchViewport, isVidCoreEmbed]);
 
   // Listen to Watch Party modal hover, focus, and drag interaction events
   useEffect(() => {
@@ -4006,7 +4008,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             ? 'transition-all duration-500'
             : 'transition-[border-color,box-shadow] duration-200'
         } ${
-          !showControls && !isPartyInteracting && !isMiniPlayer ? 'cursor-none' : 'cursor-default'
+          !showControls && !isPartyInteracting && !isMiniPlayer && !isVidCoreEmbed ? 'cursor-none' : 'cursor-default'
         } ${
           isFullscreen
             ? 'fixed inset-0 z-[9999] rounded-none border-none w-screen h-screen w-[100dvw] h-[100dvh] aspect-auto'
@@ -4017,8 +4019,8 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 !freePosition && !isDraggingPlayer && !isResizing ? (isDocking ? 'animate-mini-player-out' : 'animate-mini-player-in') : ''
               }`
             : isTheaterMode
-            ? 'relative w-full max-w-[calc(80vh*16/9)] max-h-[80vh] aspect-video mx-auto rounded-none sm:rounded-2xl border-none shadow-2xl'
-            : 'relative w-full md:max-w-[calc(max(320px,100dvh_-_212px)_*_16_/_9)] md:max-h-[max(320px,calc(100dvh_-_212px))] md:mx-auto rounded-2xl sm:rounded-3xl shadow-2xl border border-white/[0.08] aspect-video'
+            ? 'relative w-full max-w-[calc(max(320px,100dvh_-_200px)_*_16_/_9)] max-h-[max(320px,calc(100dvh_-_200px))] aspect-video mx-auto rounded-none sm:rounded-2xl border-none shadow-2xl'
+            : 'relative w-full md:max-w-[calc(max(320px,100dvh_-_220px)_*_16_/_9)] md:max-h-[max(320px,calc(100dvh_-_220px))] md:mx-auto rounded-2xl sm:rounded-3xl shadow-2xl border border-white/[0.08] aspect-video'
         }`}
         style={{
           containerType: 'inline-size',
@@ -4662,8 +4664,8 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             </>
           )}
 
-          {/* Smart Scroll-Through Shield for Embed Streams (Desktop fine-pointer mouse/trackpad only; disabled on Tablet/iPad/Mobile touch so all embed player buttons remain directly tappable) */}
-          {!isMiniPlayer && !isFullscreen && !isPortraitFullscreen && !isTouchViewport && (
+          {/* Smart Scroll-Through Shield for Embed Streams (Desktop fine-pointer mouse/trackpad only; disabled on Tablet/iPad/Mobile touch and VidCore Server 7 so the embed iframe is never obscured by parent overlays) */}
+          {!isMiniPlayer && !isFullscreen && !isPortraitFullscreen && !isTouchViewport && !isVidCoreEmbed && (
             <>
               {/* 1. Outer Video Canvas Scroll Shield (Top, Left, Right & Upper/Lower Canvas outside Center Play button & Bottom 76px Control Bar).
                   Always catches mouse wheel / trackpad scroll immediately while letting single-click toggle play & open passthrough. */}
@@ -4761,10 +4763,10 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             </>
           )}
 
-          {/* Fullscreen & Theater Inactivity Wake-up Detection Overlay for Embed Streams (Desktop only — never block touchscreens from tapping iframe player controls) */}
+          {/* Fullscreen & Theater Inactivity Wake-up Detection Overlay for Embed Streams (Desktop only — never block touchscreens or VidCore Server 7 iframe) */}
           <div
             className={`absolute inset-0 z-30 bg-transparent transition-colors ${
-              !isTouchViewport && (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls && !isPartyInteracting
+              !isTouchViewport && !isVidCoreEmbed && (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls && !isPartyInteracting
                 ? 'pointer-events-auto cursor-none'
                 : 'pointer-events-none'
             }`}
