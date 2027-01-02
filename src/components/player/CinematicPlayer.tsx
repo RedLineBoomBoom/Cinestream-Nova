@@ -605,7 +605,6 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
         videoSource.includes('dood') ||
         videoSource.includes('filemoon') ||
         videoSource.includes('spankbang'))));
-  const isVidCoreEmbed = isEmbedStream && typeof videoSource === 'string' && videoSource.includes('vidcore');
 
   const initialDuration = (() => {
     const rawSec = currentEpisode?.duration
@@ -2526,12 +2525,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
   const isSubtitleOpenRef = useRef(false);
   isSubtitleOpenRef.current = isSubtitleModalOpen;
 
-  // Smart Embed Scroll-Through Guard State:
-  // Cross-origin iframes (VidSrc, AutoEmbed, 2Embed, VidLink, MultiStream) trap wheel/trackpad scroll events
-  // when pointer-events: auto is active across the whole iframe.
-  const [isPageScrolling, setIsPageScrolling] = useState(false);
-  const [isEmbedControlActive, setIsEmbedControlActive] = useState(false);
-  const [isCanvasPassthrough, setIsCanvasPassthrough] = useState(false);
+  // Detect touch-primary viewports (tablets, iPads, phones) for responsive toolbar auto-hide
   const [isTouchViewport, setIsTouchViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -2539,9 +2533,6 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
       (window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches)
     );
   });
-  const pageScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const embedControlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const canvasPassthroughTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2568,55 +2559,6 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
       window.removeEventListener('pointerdown', onPointerDownTrack);
     };
   }, []);
-
-  const wakeEmbedControls = useCallback(() => {
-    setIsEmbedControlActive(true);
-    if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
-    embedControlTimerRef.current = setTimeout(() => {
-      setIsEmbedControlActive(false);
-    }, 2600);
-  }, []);
-
-  const activateCanvasPassthrough = useCallback(() => {
-    setIsCanvasPassthrough(true);
-    setIsEmbedControlActive(true);
-    if (canvasPassthroughTimerRef.current) clearTimeout(canvasPassthroughTimerRef.current);
-    canvasPassthroughTimerRef.current = setTimeout(() => {
-      setIsCanvasPassthrough(false);
-    }, 1500);
-  }, []);
-
-  useEffect(() => {
-    // Only engage mouse-wheel scroll shield on desktop fine-pointer sessions;
-    // on tablet/iPad touch devices or VidCore (Server 7), keep the iframe completely unobstructed
-    // so pointer events, buttons, and cross-origin iframe subtitle compositing are never interrupted.
-    if (!isEmbedStream || isTouchViewport || isVidCoreEmbed) {
-      setIsPageScrolling(false);
-      return;
-    }
-
-    const engageScrollShield = () => {
-      setIsPageScrolling(true);
-      setIsEmbedControlActive(false);
-      setIsCanvasPassthrough(false);
-      if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
-      if (canvasPassthroughTimerRef.current) clearTimeout(canvasPassthroughTimerRef.current);
-      if (pageScrollTimerRef.current) clearTimeout(pageScrollTimerRef.current);
-      pageScrollTimerRef.current = setTimeout(() => {
-        setIsPageScrolling(false);
-      }, 320);
-    };
-
-    window.addEventListener('scroll', engageScrollShield, { passive: true });
-    window.addEventListener('wheel', engageScrollShield, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', engageScrollShield);
-      window.removeEventListener('wheel', engageScrollShield);
-      if (pageScrollTimerRef.current) clearTimeout(pageScrollTimerRef.current);
-      if (embedControlTimerRef.current) clearTimeout(embedControlTimerRef.current);
-      if (canvasPassthroughTimerRef.current) clearTimeout(canvasPassthroughTimerRef.current);
-    };
-  }, [isEmbedStream, isTouchViewport, isVidCoreEmbed]);
 
   // Listen to Watch Party modal hover, focus, and drag interaction events
   useEffect(() => {
@@ -4008,7 +3950,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             ? 'transition-all duration-500'
             : 'transition-[border-color,box-shadow] duration-200'
         } ${
-          !showControls && !isPartyInteracting && !isMiniPlayer && !isVidCoreEmbed ? 'cursor-none' : 'cursor-default'
+          !showControls && !isPartyInteracting && !isMiniPlayer && !isEmbedStream ? 'cursor-none' : 'cursor-default'
         } ${
           isFullscreen
             ? 'fixed inset-0 z-[9999] rounded-none border-none w-screen h-screen w-[100dvw] h-[100dvh] aspect-auto'
@@ -4246,7 +4188,7 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
 
       {/* Video Content: Native HTML5 Video OR Sandboxed Iframe Embed */}
       {isEmbedStream ? (
-        <div className={`relative w-full h-full overflow-hidden ${isMiniPlayer ? 'rounded-2xl' : ''} ${isTheaterMode ? 'bg-black/90' : 'bg-black'}`}>
+        <div className={`relative w-full h-full overflow-hidden isolate ${isMiniPlayer ? 'rounded-2xl' : ''} ${isTheaterMode ? 'bg-black/90' : 'bg-black'}`}>
           {isTheaterMode && (
             <div
               className="absolute inset-0 bg-cover bg-center opacity-25 blur-3xl scale-110 pointer-events-none -z-10"
@@ -4664,129 +4606,8 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
             </>
           )}
 
-          {/* Smart Scroll-Through Shield for Embed Streams (Desktop fine-pointer mouse/trackpad only; disabled on Tablet/iPad/Mobile touch and VidCore Server 7 so the embed iframe is never obscured by parent overlays) */}
-          {!isMiniPlayer && !isFullscreen && !isPortraitFullscreen && !isTouchViewport && !isVidCoreEmbed && (
-            <>
-              {/* 1. Outer Video Canvas Scroll Shield (Top, Left, Right & Upper/Lower Canvas outside Center Play button & Bottom 76px Control Bar).
-                  Always catches mouse wheel / trackpad scroll immediately while letting single-click toggle play & open passthrough. */}
-              {!isCanvasPassthrough && (
-                <>
-                  {/* Top Canvas Zone (above center play button) */}
-                  <div
-                    className="absolute inset-x-0 top-0 h-[34%] z-20 bg-transparent pointer-events-auto"
-                    onMouseMove={(e) => {
-                      handleMouseMove(e);
-                      wakeEmbedControls();
-                    }}
-                    onPointerDown={(e) => {
-                      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-                      setShowControls(true);
-                      resetHideTimer();
-                      togglePlay();
-                      activateCanvasPassthrough();
-                    }}
-                    onDoubleClick={toggleFullscreen}
-                  />
-                  {/* Middle-Left Canvas Zone (left of center play button) */}
-                  <div
-                    className="absolute left-0 top-[34%] w-[38%] bottom-[76px] z-20 bg-transparent pointer-events-auto"
-                    onMouseMove={(e) => {
-                      handleMouseMove(e);
-                      wakeEmbedControls();
-                    }}
-                    onPointerDown={(e) => {
-                      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-                      setShowControls(true);
-                      resetHideTimer();
-                      togglePlay();
-                      activateCanvasPassthrough();
-                    }}
-                    onDoubleClick={toggleFullscreen}
-                  />
-                  {/* Middle-Right Canvas Zone (right of center play button) */}
-                  <div
-                    className="absolute right-0 top-[34%] w-[38%] bottom-[76px] z-20 bg-transparent pointer-events-auto"
-                    onMouseMove={(e) => {
-                      handleMouseMove(e);
-                      wakeEmbedControls();
-                    }}
-                    onPointerDown={(e) => {
-                      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-                      setShowControls(true);
-                      resetHideTimer();
-                      togglePlay();
-                      activateCanvasPassthrough();
-                    }}
-                    onDoubleClick={toggleFullscreen}
-                  />
-                  {/* Lower-Center Canvas Zone (between center play button and bottom 76px control bar) */}
-                  <div
-                    className="absolute left-[38%] right-[38%] top-[66%] bottom-[76px] z-20 bg-transparent pointer-events-auto"
-                    onMouseMove={(e) => {
-                      handleMouseMove(e);
-                      wakeEmbedControls();
-                    }}
-                    onPointerDown={(e) => {
-                      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-                      setShowControls(true);
-                      resetHideTimer();
-                      togglePlay();
-                      activateCanvasPassthrough();
-                    }}
-                    onDoubleClick={toggleFullscreen}
-                  />
-                </>
-              )}
-
-              {/* 2. Full-Surface Stationary & Active-Scroll Shield:
-                  Covers 100% of the iframe (including Center Play Zone & Bottom Control Bar) whenever the cursor rests still (>380ms)
-                  or while the page is actively scrolling, guaranteeing mouse-wheel / trackpad scroll works anywhere inside the player! */}
-              {(isPageScrolling || (!isEmbedControlActive && !isCanvasPassthrough)) && (
-                <div
-                  className="absolute inset-0 z-[25] bg-transparent pointer-events-auto"
-                  onMouseMove={(e) => {
-                    handleMouseMove(e);
-                    if (!isPageScrolling) {
-                      wakeEmbedControls();
-                    }
-                  }}
-                  onPointerDown={(e) => {
-                    lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-                    setShowControls(true);
-                    resetHideTimer();
-                    togglePlay();
-                    activateCanvasPassthrough();
-                  }}
-                  onDoubleClick={toggleFullscreen}
-                />
-              )}
-            </>
-          )}
-
-          {/* Fullscreen & Theater Inactivity Wake-up Detection Overlay for Embed Streams (Desktop only — never block touchscreens or VidCore Server 7 iframe) */}
-          <div
-            className={`absolute inset-0 z-30 bg-transparent transition-colors ${
-              !isTouchViewport && !isVidCoreEmbed && (isFullscreen || isPortraitFullscreen || isTheaterMode) && !showControls && !isPartyInteracting
-                ? 'pointer-events-auto cursor-none'
-                : 'pointer-events-none'
-            }`}
-            onMouseMove={(e) => {
-              handleMouseMove(e);
-              wakeEmbedControls();
-            }}
-            onPointerDown={(e) => {
-              lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-              setShowControls(true);
-              resetHideTimer();
-              activateCanvasPassthrough();
-            }}
-            onTouchStart={() => {
-              setShowControls(true);
-              resetHideTimer();
-            }}
-            onDoubleClick={toggleFullscreen}
-            onTouchEnd={handleScreenTouchEnd}
-          />
+          {/* Embed iframes (Servers 1-7) are intentionally kept 100% free of blocking z-20/z-25/z-30 shields
+              so native buttons remain directly clickable/tappable and Chromium OOPIF compositing never stalls when idle. */}
 
           {isHentai && !hentaiIframeOverride ? (
             <div className="absolute inset-0 z-20 bg-cinema-950 overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center p-4 sm:p-6 text-center select-none animate-in fade-in duration-300">
@@ -4925,11 +4746,11 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 src={isSleeping ? 'about:blank' : videoSource}
                 title={media.title}
                 className={`border-0 z-10 absolute top-0 left-0 bg-[#070707] ${isMiniPlayer ? '' : 'w-full h-full'} ${
-                  isResizing || isDraggingPlayer || (!isTouchViewport && isPageScrolling) ? 'pointer-events-none' : 'pointer-events-auto'
+                  isResizing || isDraggingPlayer ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
                 style={{
                   backgroundColor: '#070707',
-                  colorScheme: 'dark',
+                  colorScheme: 'normal',
                   ...(isMiniPlayer
                     ? {
                         width: `${baseMiniWidth}px`,
@@ -4938,7 +4759,10 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                         transformOrigin: 'top left',
                         pointerEvents: isResizing || isDraggingPlayer ? 'none' : 'auto',
                       }
-                    : undefined),
+                    : {
+                        transform: 'translateZ(0)',
+                        backfaceVisibility: 'hidden',
+                      }),
                 }}
                 allow="accelerometer *; autoplay *; clipboard-write *; encrypted-media *; gyroscope *; picture-in-picture *; web-share *; fullscreen *"
                 allowFullScreen
@@ -4947,6 +4771,23 @@ export const CinematicPlayer: React.FC<CinematicPlayerProps> = ({
                 mozallowfullscreen="true"
                 referrerPolicy={isHentai ? "no-referrer" : "origin"}
               />
+
+              {/* Chromium DirectComposition / MPO Anti-Sleep Compositor Guard:
+                  A visually imperceptible (0.01%) pointer-events-none backdrop-filter layer forces
+                  Chromium's GPU compositor to keep blending the cross-origin iframe's HTML/CSS
+                  subtitle layer over hardware-decoded video even when the mouse cursor is idle. */}
+              {!isMiniPlayer && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[15] pointer-events-none"
+                  style={{
+                    backdropFilter: 'brightness(1.0001)',
+                    WebkitBackdropFilter: 'brightness(1.0001)',
+                    transform: 'translateZ(0)',
+                    willChange: 'backdrop-filter',
+                  }}
+                />
+              )}
             </>
           )}
         </div>
